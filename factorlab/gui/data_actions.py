@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from pathlib import Path
 import tkinter as tk
@@ -7,7 +7,7 @@ from tkinter import filedialog, messagebox
 import numpy as np
 import pandas as pd
 
-from ..core import FACTORS, METHODS, ResearchError, StrategyConfig
+from ..core import FACTORS, METHODS, ResearchError, StrategyConfig, construct_weights
 from ..demo import synthetic_dataset
 from ..sources import (get_french_factors, get_yahoo_prices, get_yahoo_snapshot,
                   read_factors_csv, read_fundamentals_csv, read_prices_csv)
@@ -25,7 +25,7 @@ class DataActionsMixin:
         self.tickers.delete("1.0", "end")
         self.tickers.insert("1.0", " ".join(self.prices.columns))
         self._populate_tree(self.snapshot_tree, pd.DataFrame({"ticker": list(self.prices.columns)}))
-        self._log("SYNTHETIC DEMO loaded: 30 fictional SIMxx assets, 2015â€“2025, synthetic factors."
+        self._log("SYNTHETIC DEMO loaded: 30 fictional SIMxx assets, 2015–2025, synthetic factors."
                   " Never use demo results as empirical evidence.")
         self.status.set("SYNTHETIC DEMO ready. Run backtests to compare three weighting methods.")
 
@@ -68,7 +68,7 @@ class DataActionsMixin:
             data["market_cap"] = pd.to_numeric(data["market_cap"], errors="coerce")
             data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=["signal"])
             if key in ("book_to_market", "market_cap"):
-                data = data.loc[data[key] > 0]
+                data = data.loc[data["signal"] > 0]
             data["desirability"] = data["signal"] * direction
             data = data.sort_values("desirability", ascending=False)
             weights = construct_weights(data[["signal", "market_cap", "desirability"]], config)
@@ -78,14 +78,14 @@ class DataActionsMixin:
             self._populate_tree(self.snapshot_tree, view[["rank", "ticker", "signal", "weight_if_selected", "market_cap", "book_to_market", "roe_proxy"]])
             self._log(f"Snapshot ranked by {factor}, weighting {method}. NO historical backtest. "
                       "ROE is a proxy and differs from RMW.")
-            self.status.set("Yahoo snapshot ranking only â€” not a historical backtest.")
+            self.status.set("Yahoo snapshot ranking only — not a historical backtest.")
         except Exception as exc:
             self._error(exc)
 
     def _download_yahoo(self):
         symbols = self._symbols()
         start, end = self.start.get().strip(), self.end.get().strip()
-        self._background("Downloading Yahoo Finance pricesâ€¦",
+        self._background("Downloading Yahoo Finance prices…",
                          lambda: get_yahoo_prices(symbols, start, end),
                          self._prices_downloaded)
 
@@ -94,7 +94,7 @@ class DataActionsMixin:
         self.data_sources["prices"] = "yfinance (adjusted prices)"
         self._invalidate_results()
         self._set_sources()
-        self._log(f"Prices loaded: {len(prices)} months / {len(prices.columns)} tickers, {prices.index[0]}â€“{prices.index[-1]}.")
+        self._log(f"Prices loaded: {len(prices)} months / {len(prices.columns)} tickers, {prices.index[0]}–{prices.index[-1]}.")
         self.status.set("Monthly prices loaded.")
 
     def _download_snapshot(self):
@@ -102,7 +102,7 @@ class DataActionsMixin:
         if len(symbols) > 30:
             messagebox.showwarning("Limit", "Limit current Yahoo snapshot requests to 30 tickers.")
             return
-        self._background("Fetching CURRENT Yahoo fundamentalsâ€¦",
+        self._background("Fetching CURRENT Yahoo fundamentals…",
                          lambda: get_yahoo_snapshot(symbols), self._snapshot_downloaded)
 
     def _snapshot_downloaded(self, snap):
@@ -113,7 +113,7 @@ class DataActionsMixin:
 
     def _download_french(self):
         model = self.model.get()
-        self._background(f"Downloading Kenneth French {model} factorsâ€¦",
+        self._background(f"Downloading Kenneth French {model} factors…",
                          lambda: get_french_factors(model),
                          lambda factors: self._factors_loaded(factors, f"French Data Library {model}"))
 
@@ -122,7 +122,7 @@ class DataActionsMixin:
         self.data_sources["factors"] = source
         self._invalidate_results()
         self._set_sources()
-        self._log(f"Factors ({source}): {len(factors)} months, {factors.index.min()}â€“{factors.index.max()}.")
+        self._log(f"Factors ({source}): {len(factors)} months, {factors.index.min()}–{factors.index.max()}.")
         self.status.set(f"Factors from {source} loaded.")
 
     def _import_prices(self):

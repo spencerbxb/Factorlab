@@ -1,4 +1,4 @@
-﻿"""FactorLab Tkinter application assembly and entry point."""
+"""FactorLab Tkinter application assembly and entry point."""
 from __future__ import annotations
 
 import queue
@@ -16,7 +16,7 @@ from ..core import BacktestResult
 class FactorLabApp(UiMixin, RuntimeMixin, DataActionsMixin, AnalysisMixin):
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("FactorLab â€” Factor Investing Research")
+        self.root.title("FactorLab — Factor Investing Research")
         self.root.geometry("1250x850")
         self.root.minsize(1010, 720)
         self.root.configure(background=BG)

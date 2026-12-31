@@ -74,6 +74,8 @@ def monthly_prices(prices: pd.DataFrame) -> pd.DataFrame:
         raise ResearchError("No price data available.")
     p = prices.copy()
     if isinstance(p.index, pd.DatetimeIndex):
+        if p.index.tz is not None:
+            p.index = p.index.tz_localize(None)
         p.index = p.index.to_period("M")
         p = p.groupby(level=0).last()
     elif isinstance(p.index, pd.PeriodIndex):
@@ -262,12 +264,7 @@ def backtest(prices: pd.DataFrame, fundamentals: Optional[pd.DataFrame],
                 if weights.empty:
                     continue  # Pre-formation observations are outside the test sample.
                 raise ResearchError(f"No factor data is available at {formation_month}.")
-            try:
-                new_weights = construct_weights(scores, config)
-            except ResearchError:
-                if weights.empty:
-                    raise
-                raise
+            new_weights = construct_weights(scores, config)
             names = weights.index.union(new_weights.index)
             turnover = (weights.reindex(names, fill_value=0) -
                         new_weights.reindex(names, fill_value=0)).abs().sum()
@@ -345,6 +342,8 @@ def normalize_factors(df: pd.DataFrame) -> pd.DataFrame:
     x = df.copy()
     x.columns = [str(c).strip().replace("Mkt-RF", "MKT_RF") for c in x.columns]
     if isinstance(x.index, pd.DatetimeIndex):
+        if x.index.tz is not None:
+            x.index = x.index.tz_localize(None)
         x.index = x.index.to_period("M")
     elif isinstance(x.index, pd.PeriodIndex):
         x.index = x.index.asfreq("M")

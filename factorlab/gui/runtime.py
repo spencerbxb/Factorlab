@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from datetime import datetime
 import queue
@@ -23,7 +23,7 @@ class RuntimeMixin:
 
     def _set_sources(self):
         self.data_status.set(" | ".join((
-            f"Prices: {len(self.prices)} months Ã— {len(self.prices.columns)} assets" if self.prices is not None else "Prices: none",
+            f"Prices: {len(self.prices)} months × {len(self.prices.columns)} assets" if self.prices is not None else "Prices: none",
             f"Fundamentals: {len(self.fundamentals)} reports" if self.fundamentals is not None else "Fundamentals: none",
             f"Factors: {len(self.factors)} months" if self.factors is not None else "Factors: none",
         )))
@@ -64,9 +64,9 @@ class RuntimeMixin:
         threading.Thread(target=worker, daemon=True).start()
 
     def _error(self, exc):
-        self.status.set("Error â€” see Logs.")
+        self.status.set("Error — see Logs.")
         self._log("ERROR: " + str(exc))
-        messagebox.showerror("FactorLab â€” Error", str(exc))
+        messagebox.showerror("FactorLab — Error", str(exc))
 
     def _invalidate_results(self):
         if self.results:

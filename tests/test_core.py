@@ -106,3 +106,78 @@ def test_regression_rejects_too_little_data():
     p, f, factors = synthetic_dataset()
     with pytest.raises(ResearchError, match='Insufficient data'):
         regression(pd.Series([.01] * 5, index=factors.index[:5]), factors)
+
+
+def test_momentum_runs_without_fundamentals():
+    p, _, _ = synthetic_dataset()
+    res = backtest(p, None, StrategyConfig(factor='Momentum 12–2', method='equal', max_weight=0.5))
+    assert len(res.returns) > 100
+
+
+def test_prices_csv_long(tmp_path):
+    f = tmp_path / 'prices_long.csv'
+    f.write_text(
+        'date,ticker,close\n'
+        '2020-01-31,AAPL,100\n2020-01-31,MSFT,200\n'
+        '2020-02-29,AAPL,102\n2020-02-29,MSFT,197\n'
+        '2020-03-31,AAPL,99\n2020-03-31,MSFT,201\n'
+    )
+    p = read_prices_csv(f)
+    assert p.shape == (3, 2)
+    assert p.loc[pd.Period('2020-02'), 'MSFT'] == 197
+
+
+def test_factors_csv_rejects_invalid_dates(tmp_path):
+    from factorlab.sources import read_factors_csv
+    f = tmp_path / 'bad_factors.csv'
+    f.write_text('date,MKT_RF,SMB,HML,RF\nnot-a-date,1.0,0.2,0.1,0.1\n')
+    with pytest.raises(ResearchError, match='invalid dates'):
+        read_factors_csv(f)
+
+
+def test_yahoo_snapshot_handles_non_numeric_fields(monkeypatch):
+    import yfinance as yf
+    from factorlab.sources import get_yahoo_snapshot
+
+    class FakeTicker:
+        def __init__(self, symbol):
+            self.symbol = symbol
+
+        @property
+        def info(self):
+            return {
+                'marketCap': 2e12,
+                'priceToBook': 'N/A',
+                'returnOnEquity': 0.3,
+                'shortName': f'{self.symbol} Corp',
+            }
+
+    monkeypatch.setattr(yf, 'Ticker', FakeTicker)
+    snap = get_yahoo_snapshot(['AAPL'])
+    assert snap.loc[0, 'status'] == 'ok'
+    assert snap.loc[0, 'market_cap'] == 2e12
+    assert pd.isna(snap.loc[0, 'book_to_market'])
+    assert snap.loc[0, 'roe_proxy'] == 0.3
+
+
+def test_yahoo_prices_handles_multiindex_and_bad_dates(monkeypatch):
+    import yfinance as yf
+    from factorlab.sources import get_yahoo_prices
+
+    with pytest.raises(ResearchError, match='YYYY-MM-DD'):
+        get_yahoo_prices(['AAPL'], 'bad-date', '2024-06-30')
+
+    dates = pd.date_range('2024-01-01', '2024-06-30', freq='B', tz='America/New_York')
+    cols = pd.MultiIndex.from_product([['Close', 'Volume'], ['AAPL', 'MSFT']])
+    df = pd.DataFrame(100.0, index=dates, columns=cols)
+    monkeypatch.setattr(yf, 'download', lambda *a, **kw: df)
+    res = get_yahoo_prices(['aapl', 'msft'], '2024-01-01', '2024-06-30')
+    assert res.shape == (6, 2)
+    assert list(res.columns) == ['AAPL', 'MSFT']
+
+
+def test_data_actions_imports_construct_weights():
+    # Regression guard for NameError in FactorLabApp._rank_current_snapshot.
+    from factorlab.gui import data_actions
+    assert hasattr(data_actions, 'construct_weights')
+

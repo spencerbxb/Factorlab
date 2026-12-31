@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from datetime import datetime
 import json
@@ -7,8 +7,6 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 
 import pandas as pd
-
-from matplotlib.figure import Figure
 
 from ..core import METHODS, ResearchError, backtest, compare_methods
 from .colors import BG, PANEL, FG, MUTED, BORDER
@@ -40,7 +38,7 @@ class AnalysisMixin:
                 raise ResearchError("All weighting methods failed: " + repr(errors))
             scores, models, deltas = compare_methods(good, factors, annual_rf)
             return good, scores, models, deltas, errors
-        self._background("Running backtests and regressionsâ€¦", job, self._finished)
+        self._background("Running backtests and regressions…", job, self._finished)
 
     def _finished(self, payload):
         self.results, self.stats, self.regs, self.deltas, errors = payload
@@ -59,7 +57,7 @@ class AnalysisMixin:
         if self.factors is None:
             self._log("Regressions unavailable: download Kenneth French factors or import factor CSV.")
         if "SYNTHETIC" in self.data_sources.values():
-            self._log("SYNTHETIC RESULTS â€” not suitable for financial or scientific conclusions.")
+            self._log("SYNTHETIC RESULTS — not suitable for financial or scientific conclusions.")
         self.status.set(f"Backtests complete: {len(self.results)} strategies, {len(self.regs)} regressions.")
         self.tabs.select(self.result_tab)
 
@@ -77,7 +75,7 @@ class AnalysisMixin:
         self.ax2.clear()
         for ax in (self.ax1, self.ax2):
             ax.set_facecolor(PANEL)
-            ax.grid(alpha=.15, color="white")
+            ax.grid(True, alpha=0.7, color="#dfe6ec", linewidth=0.7)
             ax.tick_params(colors=MUTED, labelsize=8)
             for spine in ax.spines.values():
                 spine.set_color(BORDER)
@@ -85,14 +83,14 @@ class AnalysisMixin:
         self.ax2.set_title("Drawdown from Peak", color=FG, fontsize=11, loc="left")
         if self.results:
             shared = pd.concat({k: v.returns for k, v in self.results.items()}, axis=1).dropna()
-            colors = ["#62b6ff", "#ffb56d", "#86d6ad"]
+            colors = ["#176b61", "#d97706", "#2563eb"]
             for (name, series), color in zip(shared.items(), colors):
                 curve = (1 + series).cumprod()
                 index = curve.index.to_timestamp(how="end")
                 self.ax1.plot(index, curve, label=name, color=color, lw=1.9)
                 drawdown = curve / curve.cummax() - 1
                 self.ax2.plot(index, drawdown * 100, label=name, color=color, lw=1.6)
-            self.ax1.legend(facecolor=PANEL, labelcolor=FG, loc="upper left", fontsize=9)
+            self.ax1.legend(facecolor=PANEL, edgecolor=BORDER, labelcolor=FG, loc="upper left", fontsize=9)
             self.ax2.set_ylabel("%", color=MUTED)
         else:
             self.ax1.text(.5, .5, "No results yet. Load a demo and run backtests.",
@@ -149,7 +147,7 @@ class AnalysisMixin:
             self._error(exc)
 
     def _methodology(self):
-        messagebox.showinfo("FactorLab â€” Methodology",
+        messagebox.showinfo("FactorLab — Methodology",
             "1. Factor ranking occurs at the end of month t; returns occur in month t+1.\n\n"
             "2. Fundamentals are eligible only when available_date <= the end of month t. "
             "Use the PUBLICATION date, not the accounting period-end.\n\n"
@@ -159,7 +157,7 @@ class AnalysisMixin:
             "5. Weights drift between rebalances; costs apply to the sum of purchases and sales "
             "(a full round trip counts twice).\n\n"
             "6. OLS regressions use monthly excess returns and HAC standard errors with 3 lags; "
-            "annualized alpha â‰ˆ 12 Ã— monthly alpha. Strategy alpha differences are tested.\n\n"
+            "annualized alpha ≈ 12 × monthly alpha. Strategy alpha differences are tested.\n\n"
             "7. Momentum = P[t-2] / P[t-12] - 1. Sufficient price history is required.\n\n"
             "8. Demo data is fully SYNTHETIC. Rigorous research requires a survivorship-bias-free universe, "
             "point-in-time fundamentals, and verification of delistings, dividends and fees.")

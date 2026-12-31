@@ -28,9 +28,14 @@ def get_yahoo_prices(tickers: list[str], start: str, end: str) -> pd.DataFrame:
     symbols = list(dict.fromkeys(t.strip().upper() for t in tickers if t.strip()))
     if not symbols:
         raise ResearchError("Enter at least one ticker symbol.")
-    if pd.Timestamp(start) >= pd.Timestamp(end):
+    try:
+        start_ts = pd.Timestamp(start)
+        end_ts = pd.Timestamp(end)
+    except (TypeError, ValueError) as exc:
+        raise ResearchError("Start and end dates must use YYYY-MM-DD format.") from exc
+    if start_ts >= end_ts:
         raise ResearchError("Start date must be before end date.")
-    end_exclusive = (pd.Timestamp(end) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    end_exclusive = (end_ts + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
     try:
         df = yf.download(symbols, start=start, end=end_exclusive, interval="1d",
                          auto_adjust=True, group_by="column", multi_level_index=True,
@@ -59,8 +64,20 @@ def get_yahoo_prices(tickers: list[str], start: str, end: str) -> pd.DataFrame:
         raise ResearchError("No prices found for: " + ", ".join(missing))
     # Exclude the current partial month.
     dates = pd.DatetimeIndex(close.index)
+    if dates.tz is not None:
+        dates = dates.tz_localize(None)
     close = close.loc[dates.to_period("M") != pd.Timestamp.now().to_period("M")]
+    if close.empty:
+        raise ResearchError("No completed monthly prices are available in the requested date range.")
     return monthly_prices(close[symbols])
+
+
+def _safe_float(value) -> float:
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return np.nan
+    return num if np.isfinite(num) else np.nan
 
 
 def get_yahoo_snapshot(tickers: list[str]) -> pd.DataFrame:
@@ -75,11 +92,11 @@ def get_yahoo_snapshot(tickers: list[str]) -> pd.DataFrame:
         if not ticker:
             continue
         try:
-            data = yf.Ticker(ticker).info
-            price_to_book = data.get("priceToBook")
-            bm = 1 / float(price_to_book) if price_to_book is not None and float(price_to_book) > 0 else np.nan
-            rows.append({"ticker": ticker, "market_cap": data.get("marketCap"),
-                         "book_to_market": bm, "roe_proxy": data.get("returnOnEquity"),
+            data = yf.Ticker(ticker).info or {}
+            price_to_book = _safe_float(data.get("priceToBook"))
+            bm = 1 / price_to_book if pd.notna(price_to_book) and price_to_book > 0 else np.nan
+            rows.append({"ticker": ticker, "market_cap": _safe_float(data.get("marketCap")),
+                         "book_to_market": bm, "roe_proxy": _safe_float(data.get("returnOnEquity")),
                          "name": data.get("shortName", ""), "status": "ok"})
         except Exception as exc:
             rows.append({"ticker": ticker, "market_cap": np.nan, "book_to_market": np.nan,
@@ -178,7 +195,10 @@ def read_factors_csv(path: str | Path) -> pd.DataFrame:
     col = next((c for c in raw.columns if c.strip().lower() == "date"), None)
     if col is None:
         raise ResearchError("Factor CSV requires a date column (YYYY-MM).")
-    dates = pd.PeriodIndex(raw[col].astype(str), freq="M")
+    try:
+        dates = pd.PeriodIndex(raw[col].astype(str), freq="M")
+    except Exception as exc:
+        raise ResearchError("Factor CSV contains invalid dates (use YYYY-MM).") from exc
     fac = raw.drop(columns=[col])
     fac.index = dates
     fac = fac.apply(pd.to_numeric, errors="coerce") / 100

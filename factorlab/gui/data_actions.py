@@ -7,10 +7,25 @@ from tkinter import filedialog, messagebox
 import numpy as np
 import pandas as pd
 
-from ..core import FACTORS, METHODS, ResearchError, StrategyConfig, construct_weights
+from ..core import (
+    FACTORS,
+    METHODS,
+    SNAPSHOT_METRICS,
+    ResearchError,
+    StrategyConfig,
+    build_metric_buckets,
+    construct_weights,
+)
 from ..demo import synthetic_dataset
-from ..sources import (get_french_factors, get_yahoo_prices, get_yahoo_snapshot,
-                  read_factors_csv, read_fundamentals_csv, read_prices_csv)
+from ..sources import (
+    get_french_factors,
+    get_sp500_tickers,
+    get_yahoo_prices,
+    get_yahoo_snapshot,
+    read_factors_csv,
+    read_fundamentals_csv,
+    read_prices_csv,
+)
 
 class DataActionsMixin:
     def _load_demo(self):
@@ -97,19 +112,148 @@ class DataActionsMixin:
         self._log(f"Prices loaded: {len(prices)} months / {len(prices.columns)} tickers, {prices.index[0]}–{prices.index[-1]}.")
         self.status.set("Monthly prices loaded.")
 
+    def _load_sp500(self):
+        if self.busy:
+            return
+        self._background(
+            "Loading S&P 500 (SPX) constituents…",
+            get_sp500_tickers,
+            self._sp500_loaded,
+        )
+
+    def _sp500_loaded(self, symbols: list[str]):
+        self.tickers.delete("1.0", "end")
+        self.tickers.insert("1.0", " ".join(symbols))
+        self._log(f"S&P 500 constituents loaded: {len(symbols)} tickers (from datasets/s-and-p-500-companies; dots mapped to '-').")
+        self.status.set(f"S&P 500 universe loaded: {len(symbols)} tickers.")
+
     def _download_snapshot(self):
         symbols = self._symbols()
-        if len(symbols) > 30:
-            messagebox.showwarning("Limit", "Limit current Yahoo snapshot requests to 30 tickers.")
+        if not symbols:
+            self._error(ResearchError("Enter at least one ticker symbol or click Load S&P 500."))
             return
-        self._background("Fetching CURRENT Yahoo fundamentals…",
-                         lambda: get_yahoo_snapshot(symbols), self._snapshot_downloaded)
+        self._background(
+            f"Fetching CURRENT Yahoo fundamentals for {len(symbols)} tickers…",
+            lambda: get_yahoo_snapshot(
+                symbols,
+                progress_cb=lambda done, total: self._report_progress(
+                    f"Fetching CURRENT Yahoo fundamentals: {done}/{total} tickers…"
+                ),
+            ),
+            self._snapshot_downloaded,
+        )
 
     def _snapshot_downloaded(self, snap):
         self.snapshot = snap
         self._populate_tree(self.snapshot_tree, snap)
-        self._log("Yahoo snapshot displayed. Value is approximated as 1/PB; ROE is a proxy, not RMW.")
-        self.status.set("CURRENT Yahoo fundamentals loaded (not usable for historical backtests).")
+        ok_count = int((snap["status"] == "ok").sum()) if "status" in snap.columns else len(snap)
+        self._log(f"Yahoo snapshot loaded: {ok_count}/{len(snap)} ok. Value is 1/PB; ROE is a proxy, not RMW. Current snapshot only.")
+        self.status.set(f"CURRENT Yahoo fundamentals loaded ({ok_count}/{len(snap)} tickers).")
+
+    def _load_sp500_and_fetch_buckets(self):
+        if self.busy:
+            return
+
+        def job():
+            self._report_progress("Loading S&P 500 (SPX) constituents…")
+            symbols = get_sp500_tickers()
+            self._report_progress(f"Fetching CURRENT Yahoo fundamentals for {len(symbols)} SPX tickers…")
+            snap = get_yahoo_snapshot(
+                symbols,
+                progress_cb=lambda done, total: self._report_progress(
+                    f"Fetching SPX fundamentals: {done}/{total} tickers…"
+                ),
+            )
+            return symbols, snap
+
+        self._background("Loading S&P 500 and fetching current Yahoo fundamentals…", job, self._sp500_snapshot_ready)
+
+    def _sp500_snapshot_ready(self, payload):
+        symbols, snap = payload
+        self._sp500_loaded(symbols)
+        self._snapshot_downloaded(snap)
+        self._build_buckets()
+
+    def _build_buckets(self):
+        if self.snapshot is None or self.snapshot.empty:
+            self._error(ResearchError("Fetch a Yahoo snapshot first or click 'Load SPX + Fetch Yahoo'."))
+            return
+        try:
+            metric_label = self.bucket_metric.get()
+            metric_col = SNAPSHOT_METRICS[metric_label]
+            step = float(self.bucket_step.get().replace(",", "."))
+            min_val = float(self.bucket_min.get().replace(",", "."))
+            max_text = self.bucket_max.get().strip()
+            max_val = None if max_text == "" else float(max_text.replace(",", "."))
+            weight_method = self.bucket_weight.get()
+            summary, holdings = build_metric_buckets(
+                self.snapshot,
+                metric_col=metric_col,
+                step=step,
+                min_val=min_val,
+                max_val=max_val,
+                weight_method=weight_method,
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            self._error(ResearchError(f"Invalid bucket parameter: {exc}"))
+            return
+        except Exception as exc:
+            self._error(exc)
+            return
+
+        self.bucket_summary = summary
+        self.bucket_holdings = holdings
+        choices = ["All", *summary["bucket"].tolist()] if not summary.empty else ["All"]
+        self.bucket_filter_combo.configure(values=choices)
+        if self.bucket_filter.get() not in choices:
+            self.bucket_filter.set("All")
+        self._populate_tree(self.bucket_summary_tree, summary)
+        self._filter_buckets()
+        self._log(
+            f"Buckets built for {metric_label} (step={step:g}, weight={weight_method}): "
+            f"{len(summary)} tranches across {len(holdings)} tickers. Current snapshot only — not a backtest."
+        )
+        self.status.set(f"Built {len(summary)} {metric_label} buckets ({len(holdings)} tickers, current snapshot).")
+        self.tabs.select(self.bucket_tab)
+
+    def _filter_buckets(self):
+        if self.bucket_holdings.empty:
+            self._populate_tree(self.bucket_holdings_tree, pd.DataFrame())
+            return
+        selected = self.bucket_filter.get()
+        if selected and selected != "All":
+            view = self.bucket_holdings.loc[self.bucket_holdings["bucket"] == selected]
+        else:
+            view = self.bucket_holdings
+        self._populate_tree(self.bucket_holdings_tree, view)
+
+    def _on_bucket_selected(self, _event=None):
+        sel = self.bucket_summary_tree.selection()
+        if not sel:
+            return
+        values = self.bucket_summary_tree.item(sel[0], "values")
+        if values:
+            self.bucket_filter.set(str(values[0]))
+            self._filter_buckets()
+
+    def _export_buckets(self):
+        if self.bucket_summary.empty or self.bucket_holdings.empty:
+            self._error(ResearchError("Nothing to export. Build buckets first."))
+            return
+        location = filedialog.askdirectory(title="Choose Bucket Export Folder")
+        if not location:
+            return
+        try:
+            from datetime import datetime
+            folder = Path(location) / ("FactorLab_buckets_" + datetime.now().strftime("%Y%m%d_%H%M%S"))
+            folder.mkdir(parents=True, exist_ok=False)
+            self.bucket_summary.to_csv(folder / "bucket_summary.csv", index=False)
+            self.bucket_holdings.to_csv(folder / "bucket_holdings.csv", index=False)
+            self._log(f"Buckets exported: {folder}")
+            self.status.set(f"Buckets exported to {folder}")
+            messagebox.showinfo("Export Complete", f"Bucket CSV files written to:\n{folder}")
+        except Exception as exc:
+            self._error(exc)
 
     def _download_french(self):
         model = self.model.get()

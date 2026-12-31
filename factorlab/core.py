@@ -27,6 +27,13 @@ METHODS = {
     "Market Cap Weight": "cap",
     "Factor Strength Weight": "strength",
 }
+SNAPSHOT_METRICS = {
+    "P/E (Trailing)": "trailing_pe",
+    "P/E (Forward)": "forward_pe",
+    "Book-to-Market (1/PB)": "book_to_market",
+    "Market Cap": "market_cap",
+    "ROE Proxy": "roe_proxy",
+}
 
 
 class ResearchError(ValueError):
@@ -428,3 +435,133 @@ def compare_methods(results: dict[str, BacktestResult], factors: Optional[pd.Dat
                     except ResearchError:
                         pass
     return pd.DataFrame(stats), pd.DataFrame(models), pd.DataFrame(differences)
+
+
+def _fmt_edge(val: float) -> str:
+    return str(int(val)) if float(val).is_integer() else f"{val:g}"
+
+
+def build_metric_buckets(
+    snapshot: pd.DataFrame,
+    metric_col: str,
+    step: float,
+    min_val: float = 0.0,
+    max_val: Optional[float] = 60.0,
+    weight_method: str = "equal",
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Group a current snapshot into fixed-width metric buckets (e.g. P/E 0–10, 10–20, ...).
+
+    This operates on a cross-sectional snapshot only and is not a historical backtest.
+    """
+    if snapshot is None or snapshot.empty:
+        raise ResearchError("Fetch a Yahoo snapshot first (or click Load SPX + Fetch Yahoo).")
+    if metric_col not in snapshot.columns:
+        raise ResearchError(f"Metric column not available in snapshot: {metric_col}")
+    if not np.isfinite(step) or step <= 0:
+        raise ResearchError("Bin size must be a positive number.")
+    if not np.isfinite(min_val):
+        raise ResearchError("Minimum bound must be a finite number.")
+    if max_val is not None and (not np.isfinite(max_val) or max_val <= min_val):
+        raise ResearchError("Maximum bound must be greater than minimum bound.")
+    if weight_method not in ("equal", "cap"):
+        raise ResearchError("Weight method must be 'equal' or 'cap'.")
+
+    df = snapshot.copy()
+    if "ticker" not in df.columns:
+        raise ResearchError("Snapshot must include a ticker column.")
+    df["metric_value"] = pd.to_numeric(df[metric_col], errors="coerce").replace([np.inf, -np.inf], np.nan)
+    if "market_cap" in df.columns:
+        df["market_cap"] = pd.to_numeric(df["market_cap"], errors="coerce").replace([np.inf, -np.inf], np.nan)
+    else:
+        df["market_cap"] = np.nan
+    if "name" not in df.columns:
+        df["name"] = ""
+
+    valid = df["metric_value"].dropna()
+    if valid.empty:
+        raise ResearchError(f"No valid numeric values found for '{metric_col}'.")
+
+    if max_val is None:
+        upper_data = float(valid.max())
+        if upper_data <= min_val:
+            upper_edge = min_val + step
+        else:
+            steps = max(1, ceil((upper_data - min_val) / step))
+            if steps > 50:
+                raise ResearchError("Too many automatic buckets (>50). Increase bin size or set a Max bound.")
+            upper_edge = min_val + steps * step
+    else:
+        upper_edge = float(max_val)
+        if ceil((upper_edge - min_val) / step) > 200:
+            raise ResearchError("Too many buckets (>200). Increase bin size or narrow Min/Max.")
+
+    edges = []
+    edge = float(min_val)
+    while edge < upper_edge - 1e-12:
+        edges.append(edge)
+        edge += float(step)
+    edges.append(upper_edge)
+
+    labels = [f"{_fmt_edge(edges[i])}–{_fmt_edge(edges[i + 1])}" for i in range(len(edges) - 1)]
+    neg_label = f"< {_fmt_edge(min_val)}"
+    overflow_label = f"{_fmt_edge(upper_edge)}+"
+    missing_label = "Missing"
+
+    bucket_names = []
+    for val in df["metric_value"]:
+        if pd.isna(val):
+            bucket_names.append(missing_label)
+        elif val < min_val:
+            bucket_names.append(neg_label)
+        elif val >= upper_edge:
+            bucket_names.append(overflow_label)
+        else:
+            idx = min(int((val - min_val) // step), len(labels) - 1)
+            bucket_names.append(labels[idx])
+    df["bucket"] = bucket_names
+
+    order = [neg_label, *labels, overflow_label, missing_label]
+    summary_rows = []
+    holding_parts = []
+    for bname in order:
+        part = df.loc[df["bucket"] == bname].copy()
+        if part.empty:
+            continue
+        if bname == missing_label:
+            part["weight"] = np.nan
+        elif weight_method == "cap":
+            caps = part["market_cap"].where(part["market_cap"] > 0)
+            total_cap = caps.sum(min_count=1)
+            if pd.notna(total_cap) and total_cap > 0:
+                part["weight"] = (caps / total_cap).fillna(0.0)
+            else:
+                part["weight"] = np.nan
+        else:
+            part["weight"] = 1.0 / len(part)
+        part = part.sort_values(
+            ["weight", "metric_value", "ticker"],
+            ascending=[False, True, True],
+            na_position="last",
+        )
+        preview = ", ".join(part["ticker"].astype(str).head(10).tolist())
+        if len(part) > 10:
+            preview += f" (+{len(part) - 10})"
+        summary_rows.append({
+            "bucket": bname,
+            "count": int(len(part)),
+            "avg_metric": float(part["metric_value"].mean()) if part["metric_value"].notna().any() else np.nan,
+            "median_metric": float(part["metric_value"].median()) if part["metric_value"].notna().any() else np.nan,
+            "total_market_cap": float(part["market_cap"].where(part["market_cap"] > 0).sum(min_count=1))
+            if part["market_cap"].notna().any() else np.nan,
+            "tickers": preview,
+        })
+        holding_parts.append(part)
+
+    holdings = pd.concat(holding_parts, ignore_index=True) if holding_parts else pd.DataFrame()
+    keep_cols = [
+        c for c in ("bucket", "ticker", "name", "metric_value", "weight",
+                    "market_cap", "trailing_pe", "forward_pe", "book_to_market", "roe_proxy")
+        if c in holdings.columns
+    ]
+    return pd.DataFrame(summary_rows), holdings[keep_cols] if keep_cols else pd.DataFrame()
+

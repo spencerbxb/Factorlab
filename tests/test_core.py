@@ -181,3 +181,90 @@ def test_data_actions_imports_construct_weights():
     from factorlab.gui import data_actions
     assert hasattr(data_actions, 'construct_weights')
 
+
+def test_parse_sp500_csv_maps_dots_and_deduplicates():
+    from factorlab.sources import parse_sp500_csv
+    csv_text = (
+        'Symbol,Security,GICS Sector\n'
+        'AAPL,Apple,Info Tech\n'
+        'BRK.B,Berkshire Hathaway,Financials\n'
+        'BF.B,Brown-Forman,Consumer Staples\n'
+        'aapl,Duplicate Apple,Info Tech\n'
+    )
+    assert parse_sp500_csv(csv_text) == ['AAPL', 'BRK-B', 'BF-B']
+
+
+def test_get_sp500_tickers_uses_cache(tmp_path, monkeypatch):
+    import requests
+    from factorlab.sources import get_sp500_tickers
+
+    cache = tmp_path / 'sp500.csv'
+    calls = {'n': 0}
+
+    class FakeResp:
+        text = 'Symbol,Security\nMSFT,Microsoft\nBRK.B,Berkshire\n'
+
+        def raise_for_status(self):
+            pass
+
+    def fake_get(*args, **kwargs):
+        calls['n'] += 1
+        return FakeResp()
+
+    monkeypatch.setattr(requests, 'get', fake_get)
+    first = get_sp500_tickers(cache_path=cache, max_age_hours=24)
+    second = get_sp500_tickers(cache_path=cache, max_age_hours=24)
+    assert first == ['MSFT', 'BRK-B']
+    assert second == ['MSFT', 'BRK-B']
+    assert calls['n'] == 1
+
+
+def test_build_metric_buckets_tranches_and_weights():
+    from factorlab.core import build_metric_buckets
+
+    snap = pd.DataFrame([
+        {'ticker': 'A', 'name': 'Alpha', 'market_cap': 100.0, 'trailing_pe': -5.0},
+        {'ticker': 'B', 'name': 'Beta', 'market_cap': 200.0, 'trailing_pe': 8.0},
+        {'ticker': 'C', 'name': 'Gamma', 'market_cap': 300.0, 'trailing_pe': 12.0},
+        {'ticker': 'D', 'name': 'Delta', 'market_cap': 100.0, 'trailing_pe': 18.0},
+        {'ticker': 'E', 'name': 'Epsilon', 'market_cap': 50.0, 'trailing_pe': 75.0},
+        {'ticker': 'F', 'name': 'Zeta', 'market_cap': 80.0, 'trailing_pe': np.nan},
+    ])
+    summary, holdings = build_metric_buckets(snap, 'trailing_pe', step=10, min_val=0, max_val=30, weight_method='cap')
+    assert list(summary['bucket']) == ['< 0', '0–10', '10–20', '30+', 'Missing']
+    b_10_20 = holdings.loc[holdings['bucket'] == '10–20'].set_index('ticker')
+    assert b_10_20.loc['C', 'weight'] == pytest.approx(0.75)
+    assert b_10_20.loc['D', 'weight'] == pytest.approx(0.25)
+    assert pd.isna(holdings.loc[holdings['ticker'] == 'F', 'weight'].iloc[0])
+
+    with pytest.raises(ResearchError, match='positive'):
+        build_metric_buckets(snap, 'trailing_pe', step=0)
+
+
+def test_yahoo_snapshot_includes_pe_and_progress(monkeypatch):
+    import yfinance as yf
+    from factorlab.sources import get_yahoo_snapshot
+
+    class FakeTicker:
+        def __init__(self, symbol):
+            self.symbol = symbol
+
+        @property
+        def info(self):
+            return {
+                'marketCap': 1e12,
+                'trailingPE': 22.5,
+                'forwardPE': 19.0,
+                'priceToBook': 5.0,
+                'returnOnEquity': 0.25,
+                'shortName': self.symbol,
+            }
+
+    seen = []
+    monkeypatch.setattr(yf, 'Ticker', FakeTicker)
+    snap = get_yahoo_snapshot(['AAPL', 'MSFT'], progress_cb=lambda d, t: seen.append((d, t)))
+    assert list(snap['trailing_pe']) == [22.5, 22.5]
+    assert list(snap['forward_pe']) == [19.0, 19.0]
+    assert seen == [(1, 2), (2, 2)]
+
+

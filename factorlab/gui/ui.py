@@ -8,7 +8,7 @@ import pandas as pd
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
-from ..core import FACTORS, METHODS
+from ..core import FACTORS, METHODS, SNAPSHOT_METRICS
 from .colors import BG, PANEL, FG, MUTED, ACCENT, BORDER
 
 def compact(value, pct=False):
@@ -82,6 +82,7 @@ class UiMixin:
         filemenu.add_command(label="Exit", command=self.root.destroy)
         menubar.add_cascade(label="File", menu=filemenu)
         runmenu = tk.Menu(menubar, tearoff=False, **menu_style)
+        runmenu.add_command(label="Load S&P 500 (SPX)", command=self._load_sp500)
         runmenu.add_command(label="Load offline demo", command=self._load_demo)
         runmenu.add_command(label="Run backtests", command=self._run_backtests)
         runmenu.add_command(label="Download French factors", command=self._download_french)
@@ -119,15 +120,17 @@ class UiMixin:
         self.result_tab = ttk.Frame(notebook, padding=10)
         self.plot_tab = ttk.Frame(notebook, padding=10)
         self.log_tab = ttk.Frame(notebook, padding=10)
+        self.bucket_tab = ttk.Frame(notebook, padding=10)
         for title, tab in (("1 · Data", self.data_tab), ("2 · Portfolios", self.port_tab),
                            ("3 · Analysis", self.result_tab), ("4 · Charts", self.plot_tab),
-                           ("5 · Logs", self.log_tab)):
+                           ("5 · Logs", self.log_tab), ("6 · Buckets", self.bucket_tab)):
             notebook.add(tab, text=title)
         self._build_data_tab()
         self._build_port_tab()
         self._build_results_tab()
         self._build_plot_tab()
         self._build_log_tab()
+        self._build_bucket_tab()
 
     def _section(self, parent, title, subtitle=None):
         ttk.Label(parent, text=title, font=("Segoe UI", 13, "bold")).pack(anchor="w", pady=(0, 2))
@@ -210,12 +213,15 @@ class UiMixin:
         prices_box.pack(fill="x", pady=(0, 4))
         prices_box.grid_columnconfigure(0, weight=1, uniform="pbtn")
         prices_box.grid_columnconfigure(1, weight=1, uniform="pbtn")
-        ttk.Button(prices_box, text="Import Universe CSV",
-                   command=self._import_universe).grid(row=0, column=0, sticky="ew", padx=(0, 3), pady=(0, 3))
-        ttk.Button(prices_box, text="Import Prices CSV",
-                   command=self._import_prices).grid(row=0, column=1, sticky="ew", padx=(3, 0), pady=(0, 3))
+        prices_box.grid_columnconfigure(2, weight=1, uniform="pbtn")
+        ttk.Button(prices_box, text="Load S&P 500",
+                   command=self._load_sp500).grid(row=0, column=0, sticky="ew", padx=(0, 3), pady=(0, 3))
+        ttk.Button(prices_box, text="Import Universe",
+                   command=self._import_universe).grid(row=0, column=1, sticky="ew", padx=3, pady=(0, 3))
+        ttk.Button(prices_box, text="Import Prices",
+                   command=self._import_prices).grid(row=0, column=2, sticky="ew", padx=(3, 0), pady=(0, 3))
         ttk.Button(prices_box, text="Download Yahoo Prices", style="Accent.TButton",
-                   command=self._download_yahoo).grid(row=1, column=0, columnspan=2, sticky="ew")
+                   command=self._download_yahoo).grid(row=1, column=0, columnspan=3, sticky="ew")
 
         hist_box = ttk.LabelFrame(left, text="Historical Fundamentals & Factors", padding=(8, 5))
         hist_box.pack(fill="x", pady=(0, 4))
@@ -264,7 +270,7 @@ class UiMixin:
                   font=("Segoe UI", 10, "bold")).pack(anchor="w")
         container, self.snapshot_tree = self._tree(right, height=12)
         container.pack(fill="both", expand=True, pady=(4, 0))
-        self._populate_tree(self.snapshot_tree, pd.DataFrame(columns=["ticker", "market_cap", "book_to_market", "roe_proxy", "status"]))
+        self._populate_tree(self.snapshot_tree, pd.DataFrame(columns=["ticker", "market_cap", "trailing_pe", "forward_pe", "book_to_market", "roe_proxy", "status"]))
 
     def _build_port_tab(self):
         self._section(self.port_tab, "Experiment Settings",
@@ -347,6 +353,58 @@ class UiMixin:
         self.log_text.pack(fill="both", expand=True)
         ttk.Button(self.log_tab, text="Methodology and Limitations", command=self._methodology).pack(anchor="e", pady=(8, 0))
 
+    def _build_bucket_tab(self):
+        self._section(
+            self.bucket_tab,
+            "Snapshot Bucket Screening (S&P 500 / Current Yahoo Fundamentals)",
+            "Group current Yahoo fundamentals into configurable tranches (e.g. P/E 0–10, 10–20, 20–30). "
+            "Current snapshot only — not a historical backtest.",
+        )
+        controls = ttk.LabelFrame(self.bucket_tab, text="Bucket Settings", padding=(10, 8))
+        controls.pack(fill="x", pady=(0, 8))
+        row1 = ttk.Frame(controls)
+        row1.pack(fill="x", pady=(0, 6))
+        ttk.Label(row1, text="Metric").pack(side="left", padx=(0, 6))
+        ttk.Combobox(row1, textvariable=self.bucket_metric, values=list(SNAPSHOT_METRICS),
+                     width=21, state="readonly").pack(side="left", padx=(0, 14))
+        for label, var, width in (
+            ("Bin Size", self.bucket_step, 6),
+            ("Min", self.bucket_min, 6),
+            ("Max (blank=auto)", self.bucket_max, 7),
+        ):
+            ttk.Label(row1, text=label).pack(side="left", padx=(0, 6))
+            ttk.Entry(row1, textvariable=var, width=width).pack(side="left", padx=(0, 14))
+        ttk.Label(row1, text="Weight").pack(side="left", padx=(0, 6))
+        ttk.Combobox(row1, textvariable=self.bucket_weight, values=["equal", "cap"],
+                     width=7, state="readonly").pack(side="left")
+
+        row2 = ttk.Frame(controls)
+        row2.pack(fill="x")
+        ttk.Button(row2, text="Load SPX + Fetch Yahoo", style="Accent.TButton",
+                   command=self._load_sp500_and_fetch_buckets).pack(side="left", padx=(0, 8))
+        ttk.Button(row2, text="Build Buckets from Current Snapshot",
+                   command=self._build_buckets).pack(side="left", padx=(0, 8))
+        ttk.Button(row2, text="Export Buckets CSV",
+                   command=self._export_buckets).pack(side="left", padx=(0, 14))
+        ttk.Label(row2, text="Show Bucket:").pack(side="left", padx=(0, 6))
+        self.bucket_filter_combo = ttk.Combobox(row2, textvariable=self.bucket_filter,
+                                                values=["All"], width=14, state="readonly")
+        self.bucket_filter_combo.pack(side="left")
+        self.bucket_filter_combo.bind("<<ComboboxSelected>>", lambda _e: self._filter_buckets())
+
+        ttk.Label(self.bucket_tab, text="Bucket Summary (click a row to filter holdings)",
+                  font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        container, self.bucket_summary_tree = self._tree(self.bucket_tab, height=7)
+        container.pack(fill="x", expand=False, pady=(4, 8))
+        self.bucket_summary_tree.bind("<<TreeviewSelect>>", self._on_bucket_selected)
+        self._populate_tree(self.bucket_summary_tree, pd.DataFrame())
+
+        ttk.Label(self.bucket_tab, text="Bucket Constituents & Weights",
+                  font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        container, self.bucket_holdings_tree = self._tree(self.bucket_tab, height=9)
+        container.pack(fill="both", expand=True, pady=(4, 0))
+        self._populate_tree(self.bucket_holdings_tree, pd.DataFrame())
+
     def _tree(self, parent, height=9):
         container = ttk.Frame(parent)
         tree = ttk.Treeview(container, show="headings", height=height)
@@ -379,7 +437,7 @@ class UiMixin:
                     if column in ("weight", "weight_if_selected", "annual_return", "annual_volatility", "max_drawdown", "positive_months",
                                   "approx_annual_alpha", "alpha_ci_lower", "alpha_ci_upper"):
                         formatted.append(compact(val, pct=True))
-                    elif column in ("market_cap",):
+                    elif column in ("market_cap", "total_market_cap"):
                         formatted.append(f"{val:,.0f}")
                     else:
                         formatted.append(compact(val))

@@ -30,6 +30,8 @@ class FactorLabApp(UiMixin, RuntimeMixin, DataActionsMixin, AnalysisMixin):
         self.stats = pd.DataFrame()
         self.regs = pd.DataFrame()
         self.deltas = pd.DataFrame()
+        self.bucket_summary = pd.DataFrame()
+        self.bucket_holdings = pd.DataFrame()
         self.data_sources = {"prices": "none", "fundamentals": "none", "factors": "none"}
         self.busy = False
         self.work_queue = queue.Queue()
@@ -47,6 +49,12 @@ class FactorLabApp(UiMixin, RuntimeMixin, DataActionsMixin, AnalysisMixin):
         self.single_method = tk.StringVar(value="Equal Weight")
         self.rf = tk.StringVar(value="2.0")
         self.show_weights_method = tk.StringVar(value="equal")
+        self.bucket_metric = tk.StringVar(value="P/E (Trailing)")
+        self.bucket_step = tk.StringVar(value="10")
+        self.bucket_min = tk.StringVar(value="0")
+        self.bucket_max = tk.StringVar(value="60")
+        self.bucket_weight = tk.StringVar(value="equal")
+        self.bucket_filter = tk.StringVar(value="All")
         self.status = tk.StringVar(value="Load synthetic demo data or your own historical data to get started.")
         self.data_status = tk.StringVar(value="Prices: none | Fundamentals: none | Factors: none")
 

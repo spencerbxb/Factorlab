@@ -28,10 +28,16 @@ class RuntimeMixin:
             f"Factors: {len(self.factors)} months" if self.factors is not None else "Factors: none",
         )))
 
+    def _report_progress(self, msg: str):
+        self.work_queue.put(("progress", msg, None))
+
     def _poll_queue(self):
         try:
             while True:
                 success, payload, callback = self.work_queue.get_nowait()
+                if success == "progress":
+                    self.status.set(payload)
+                    continue
                 self.busy = False
                 if success:
                     try:

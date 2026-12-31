@@ -9,7 +9,7 @@ FactorLab is a **local Python research application** for constructing and compar
 Install **Python 3.11 or later**, ideally from python.org with *Add Python to PATH* checked. Tkinter is included in standard Windows Python installations.
 
 1. Extract the ZIP file.
-2. Open the `FactorLab_English` folder.
+2. Open the `FactorLab` folder.
 3. Double-click `launch_windows.bat` to create a virtual environment, install the dependencies, and start the app.
 4. Select **Offline Demo**, then **Run Backtests**.
 5. Browse **Analysis** and **Charts**, then select **Export** to save your results.
